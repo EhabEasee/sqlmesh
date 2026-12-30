@@ -13,7 +13,6 @@ from pytest_mock.plugin import MockerFixture
 from sqlglot import exp
 from sqlglot import exp as expressions
 from sqlglot.expressions import SQLGLOT_META, to_table
-from sqlglot.optimizer.pushdown_projections import SELECT_ALL
 
 import tests.utils.test_date as test_date
 from sqlmesh.core.dialect import normalize_model_name
@@ -51,7 +50,7 @@ def test_print_exception(mocker: MockerFixture):
     except Exception as ex:
         print_exception(ex, test_env, out_mock)
 
-    expected_message = r"""  File ".*?.tests.utils.test_metaprogramming\.py", line 50, in test_print_exception
+    expected_message = r"""  File ".*?.tests.utils.test_metaprogramming\.py", line 49, in test_print_exception
     eval\("test_fun\(\)", env\).*
 
   File '/test/path.py' \(or imported file\), line 2, in test_fun
@@ -255,7 +254,7 @@ def test_serialize_env_error() -> None:
         serialize_env({"test_date": (test_date, None)}, path=Path("tests/utils"))
 
     with pytest.raises(SQLMeshError):
-        serialize_env({"select_all": (SELECT_ALL, None)}, path=Path("tests/utils"))
+        serialize_env({"plain_object": (object(), None)}, path=Path("tests/utils"))
 
 
 def test_serialize_env() -> None:
