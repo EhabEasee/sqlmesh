@@ -17,6 +17,7 @@ import sqlglot.dialects.athena as athena
 import sqlglot.generators.athena as athena_generators
 from sqlglot.parsers.athena import AthenaTrinoParser
 from sqlglot.helper import seq_get
+from sqlglot.parser import binary_range_parser
 from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 from sqlglot.optimizer.qualify_columns import quote_identifiers
 from sqlglot.optimizer.qualify_tables import qualify_tables
@@ -672,6 +673,14 @@ def altercolumn_sql(self: Generator, expression: exp.AlterColumn) -> str:
         sql = f"{sql} NULL" if allow_null else f"{sql} NOT NULL"
 
     return sql
+
+
+def _parse_duckdb_tilde(self: Parser, this: t.Optional[exp.Expr]) -> t.Optional[exp.Expr]:
+    # An unversioned dialect has version (sys.maxsize, 0, 0)
+    version = self.dialect.version
+    if (2, 0) <= version < (sys.maxsize,):
+        return binary_range_parser(exp.RegexpLike)(self, this)
+    return binary_range_parser(exp.RegexpFullMatch)(self, this)
 
 
 def _parse_if(self: Parser) -> t.Optional[exp.Expr]:
@@ -1578,6 +1587,9 @@ def extend_sqlglot() -> None:
 
     # SQLGlot 30.17 stopped marking DuckDB divisions as safe; keep a / b.
     DuckDB.SAFE_DIVISION = True
+
+    # SQLGlot makes `~` a partial match for unversioned DuckDB (2.0+). We support DuckDB < 2.
+    DuckDB.Parser._parse_tilde = _parse_duckdb_tilde
 
 
 def select_from_values(

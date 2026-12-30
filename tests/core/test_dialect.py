@@ -1685,3 +1685,17 @@ def test_make_drop_exp_includes_object_name():
     col = exp.column("mycol")
     sql = make_drop_exp(col, kind="COLUMN").sql()
     assert "mycol" in sql, f"Column name missing in DROP COLUMN: {sql!r}"
+
+
+def test_duckdb_tilde_is_a_full_match_unless_version_is_2_or_later():
+    assert (
+        parse_one("SELECT a ~ b", read="duckdb").sql("duckdb") == "SELECT REGEXP_FULL_MATCH(a, b)"
+    )
+    assert (
+        parse_one("SELECT a ~ b", read="duckdb, version=1.5").sql("duckdb")
+        == "SELECT REGEXP_FULL_MATCH(a, b)"
+    )
+    assert (
+        parse_one("SELECT a ~ b", read="duckdb, version=2.0").sql("duckdb")
+        == "SELECT REGEXP_MATCHES(a, b)"
+    )
