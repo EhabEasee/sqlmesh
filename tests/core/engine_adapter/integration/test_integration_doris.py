@@ -361,7 +361,7 @@ def test_complex_types_and_type_widening(ctx: TestContext):
         "PROPERTIES ('replication_num' = '1')"
     )
     struct_cols = adapter.columns(struct_tbl)
-    assert struct_cols["profile"].sql(dialect="doris") == "STRUCT<a INT, b VARCHAR(20)>"
+    assert struct_cols["profile"].sql(dialect="doris") == "STRUCT<a: INT, b: VARCHAR(20)>"
 
     widen_tbl = ctx.table("widen_tbl")
     initial_cols = {

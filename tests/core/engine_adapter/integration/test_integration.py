@@ -2705,7 +2705,8 @@ def test_dialects(ctx: TestContext):
                 "spark": pd.Timestamp("2020-01-01 00:00:00"),
                 "databricks": pd.Timestamp("2020-01-01 00:00:00"),
                 "starrocks": pd.Timestamp("2020-01-01 00:00:00"),
-                "doris": pd.Timestamp("2020-01-01 00:00:00"),
+                # Doris maps TIMESTAMPTZ to a native type that the driver returns as a string
+                "doris": "2020-01-01 00:00:00Z",
             },
         ),
         (
