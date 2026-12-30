@@ -1252,7 +1252,7 @@ def test_generate_surrogate_key_hash_semantics() -> None:
     assert isinstance(func, exp.SHA2)
 
     # The hash argument is annotated as text so generators that wrap an
-    # encode around string inputs (TO_UTF8 on Presto/Trino) can do so without
+    # encode around string inputs (CAST AS VARBINARY on Presto/Trino) can do so without
     # a separate annotation pass.
     assert func.this.is_type("text")
 
@@ -1273,7 +1273,7 @@ def test_generate_surrogate_key_hash_semantics() -> None:
     )
     assert (
         render("trino", "MD5")
-        == "SELECT LOWER(TO_HEX(MD5(TO_UTF8(CAST(COALESCE(CAST(a AS VARCHAR), '_sqlmesh_surrogate_key_null_') AS VARCHAR))))) FROM foo"
+        == "SELECT LOWER(TO_HEX(MD5(CAST(CAST(COALESCE(CAST(a AS VARCHAR), '_sqlmesh_surrogate_key_null_') AS VARCHAR) AS VARBINARY)))) FROM foo"
     )
 
     # The reported bug (#5871): Trino/Presto SHA256/SHA512 surrogate keys must
@@ -1289,11 +1289,11 @@ def test_generate_surrogate_key_hash_semantics() -> None:
     for _dialect in ("trino", "presto", "athena"):
         assert (
             render(_dialect, "SHA256")
-            == "SELECT LOWER(TO_HEX(SHA256(TO_UTF8(CAST(COALESCE(CAST(a AS VARCHAR), '_sqlmesh_surrogate_key_null_') AS VARCHAR))))) FROM foo"
+            == "SELECT LOWER(TO_HEX(SHA256(CAST(CAST(COALESCE(CAST(a AS VARCHAR), '_sqlmesh_surrogate_key_null_') AS VARCHAR) AS VARBINARY)))) FROM foo"
         )
         assert (
             render(_dialect, "SHA512")
-            == "SELECT LOWER(TO_HEX(SHA512(TO_UTF8(CAST(COALESCE(CAST(a AS VARCHAR), '_sqlmesh_surrogate_key_null_') AS VARCHAR))))) FROM foo"
+            == "SELECT LOWER(TO_HEX(SHA512(CAST(CAST(COALESCE(CAST(a AS VARCHAR), '_sqlmesh_surrogate_key_null_') AS VARCHAR) AS VARBINARY)))) FROM foo"
         )
 
     # Anonymous is sqlglot's catch-all for an unrecognised function name, so

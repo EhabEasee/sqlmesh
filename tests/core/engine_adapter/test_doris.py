@@ -481,7 +481,7 @@ def test_columns_normalizes_doris_describe_types(make_mocked_engine_adapter: t.C
         "dyn": "VARIANT",
         "tags": "ARRAY<VARCHAR(20)>",
         "attrs": "MAP<STRING, INT>",
-        "profile": "STRUCT<a INT, b VARCHAR(20)>",
+        "profile": "STRUCT<a: INT, b: VARCHAR(20)>",
         " spaced_col": "INT",
     }
     assert cols["huge"] == exp.DataType.build("LARGEINT", dialect="doris", udt=True)
@@ -599,8 +599,8 @@ def test_columns_normalizes_nested_largeint_and_ip_types(make_mocked_engine_adap
         "arr_l": "ARRAY<LARGEINT>",
         "arr_l40": "ARRAY<LARGEINT>",
         "map_l": "MAP<VARCHAR(65533), LARGEINT>",
-        "struct_l": "STRUCT<a LARGEINT, b INT>",
-        "arr_struct_l": "ARRAY<STRUCT<`largeint` LARGEINT>>",
+        "struct_l": "STRUCT<a: LARGEINT, b: INT>",
+        "arr_struct_l": "ARRAY<STRUCT<`largeint`: LARGEINT>>",
         "arr_v4": "ARRAY<IPV4>",
         "arr_v6": "ARRAY<IPV6>",
     }
