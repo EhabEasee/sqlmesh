@@ -8,6 +8,8 @@ from sqlglot.helper import first
 from sqlglot.lineage import Node
 from sqlglot.lineage import lineage as sqlglot_lineage
 from sqlglot.optimizer import Scope, build_scope, qualify
+from sqlglot.optimizer.scope import traverse_scope
+from sqlglot.schema import Schema
 
 from sqlmesh.core.dialect import normalize_mapping_schema, normalize_model_name
 
@@ -21,6 +23,28 @@ if t.TYPE_CHECKING:
 
 
 CACHE: t.Dict[str, t.Tuple[int, exp.Expr, Scope]] = {}
+
+
+def _qualify_columns_of_sole_unknown_source(query: exp.Expr, schema: Schema) -> None:
+    """Attributes unqualified columns to the only source in their scope without a known schema.
+
+    Replaces the `infer_schema` option of `qualify`, which was removed in newer SQLGlot versions.
+    """
+    for scope in traverse_scope(query):
+        if not isinstance(scope.expression, exp.Select):
+            continue
+
+        sources_without_schema = [
+            name
+            for name, (_, source) in scope.selected_sources.items()
+            if isinstance(source, exp.Table) and not schema.column_names(source)
+        ]
+        if len(sources_without_schema) != 1:
+            continue
+
+        for column in scope.columns:
+            if not column.table:
+                column.set("table", exp.to_identifier(sources_without_schema[0], quoted=True))
 
 
 def lineage(
@@ -39,6 +63,8 @@ def lineage(
             query = None
             scope = None
 
+    schema = normalize_mapping_schema(model.mapping_schema, dialect=model.dialect)
+
     if not query or not scope:
         query = t.cast(exp.Query, model.render_query_or_raise().copy())
 
@@ -55,10 +81,11 @@ def lineage(
         query = qualify.qualify(
             query,
             dialect=model.dialect,
-            schema=normalize_mapping_schema(model.mapping_schema, dialect=model.dialect),
+            schema=schema,
             **{"validate_qualify_columns": False, **_lineage_qualify_extra_kwargs, **kwargs},
         )
 
+        _qualify_columns_of_sole_unknown_source(query, schema)
         scope = build_scope(query)
 
         if scope:
@@ -67,6 +94,7 @@ def lineage(
     return sqlglot_lineage(
         column,
         sql=query,
+        schema=schema,
         scope=scope,
         trim_selects=trim_selects,
         dialect=model.dialect,
