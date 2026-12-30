@@ -50,7 +50,8 @@ class TrinoEngineAdapter(
     # disable transactions. If we need to get them enabled again then we would need to disable auto commit on the
     # connector and then figure out how to get insert/overwrite to work correctly without it.
     SUPPORTS_TRANSACTIONS = False
-    CURRENT_CATALOG_EXPRESSION = exp.column("current_catalog")
+    # SQLGlot quotes a bare `current_catalog` column for Trino
+    CURRENT_CATALOG_EXPRESSION = exp.func("current_catalog")
     COMMENT_CREATION_TABLE = CommentCreationTable.IN_SCHEMA_DEF_NO_CTAS
     COMMENT_CREATION_VIEW = CommentCreationView.COMMENT_COMMAND_ONLY
     SUPPORTS_REPLACE_TABLE = False
