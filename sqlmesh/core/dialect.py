@@ -1481,9 +1481,16 @@ def extend_sqlglot() -> None:
     for tokenizer in tokenizers:
         tokenizer.VAR_SINGLE_TOKENS.update(SQLMESH_MACRO_PREFIX)
 
+        # Snowflake `STAGE_PATH` tokens must stop at `{`, so that `@{var}.tbl` stays a macro var
+        if getattr(tokenizer, "UNQUOTED_PATH_TERMINATORS", None):
+            tokenizer.UNQUOTED_PATH_TERMINATORS = {*tokenizer.UNQUOTED_PATH_TERMINATORS, "{"}
+
     for parser in parsers:
         parser.FUNCTIONS.update({"JINJA": Jinja.from_arg_list, "METRIC": MetricAgg.from_arg_list})
         parser.PLACEHOLDER_PARSERS.update({TokenType.PARAMETER: _parse_macro})
+        # Postgres `@` is `AT_SIGN`, not `PARAMETER`
+        if (_at_sign := getattr(TokenType, "AT_SIGN", None)) is not None:
+            parser.PLACEHOLDER_PARSERS.update({_at_sign: _parse_macro})
         parser.QUERY_MODIFIER_PARSERS.update(
             {TokenType.PARAMETER: lambda self: _parse_body_macro(self)}
         )
