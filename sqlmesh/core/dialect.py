@@ -620,6 +620,152 @@ def _parse_table_parts(
     return table
 
 
+# After these, `@name/...` is a stage path, not a division
+_STAGE_PATH_PRECEDERS = {TokenType.FROM, TokenType.JOIN, TokenType.INTO, TokenType.STRING}
+_STAGE_COMMANDS = {"LIST", "LS", "PUT", "GET", "REMOVE", "RM"}
+_FROM_CLAUSE_STARTS = {TokenType.FROM, TokenType.JOIN}
+_FROM_CLAUSE_ENDS = {
+    TokenType.SELECT,
+    TokenType.WHERE,
+    TokenType.ON,
+    TokenType.HAVING,
+    TokenType.GROUP_BY,
+    TokenType.ORDER_BY,
+    TokenType.QUALIFY,
+    TokenType.LIMIT,
+    TokenType.SET,
+    TokenType.WHEN,
+}
+
+
+def _is_in_from_clause(tokens: t.List[Token]) -> bool:
+    """Whether the end of `tokens` is directly inside a FROM / JOIN clause."""
+    depth = 0
+    for i in range(len(tokens) - 1, -1, -1):
+        token_type = tokens[i].token_type
+        if token_type == TokenType.R_PAREN:
+            depth += 1
+        elif token_type == TokenType.L_PAREN:
+            if depth:
+                depth -= 1
+            else:
+                return i > 0 and tokens[i - 1].token_type in _FROM_CLAUSE_STARTS
+        elif depth == 0:
+            if token_type in _FROM_CLAUSE_STARTS:
+                return True
+            if token_type in _FROM_CLAUSE_ENDS:
+                return False
+    return False
+
+
+# `@a` or `@a.@b`
+_MACRO_VAR_PREFIX = re.compile(r"@[A-Za-z_]\w*(?:\.@?[A-Za-z_]\w*)*")
+
+
+def _split_stage_paths(parser: Parser, raw_tokens: t.List[Token]) -> t.List[Token]:
+    """Splits macro variables out of Snowflake `STAGE_PATH` tokens.
+
+    `@a+1`, `@a::INT` and `x[@a]` are cut back to the name, and `db.@s.t` is split into name parts.
+    """
+    stage_path = getattr(TokenType, "STAGE_PATH", None)
+    if stage_path is None or not any(token.token_type == stage_path for token in raw_tokens):
+        return raw_tokens
+
+    def split_trailing(token: Token, preceding: t.List[Token]) -> t.List[Token]:
+        prev = preceding[-1] if preceding else None
+        text = token.text
+        match = _MACRO_VAR_PREFIX.match(text)
+        if match is None or match.end() == len(text):
+            return [token]
+
+        if "/" in text and (
+            prev is None
+            or prev.token_type in _STAGE_PATH_PRECEDERS
+            or prev.text.upper() in _STAGE_COMMANDS
+            or _is_in_from_clause(preceding)
+        ):
+            # `@stage/path/file.csv` is a stage path, whereas `SELECT @a/2` is a division
+            return [token]
+
+        end = match.end()
+        try:
+            rest = parser.dialect.tokenize(text[end:])
+        except Exception:
+            return [token]
+
+        head = Token(
+            stage_path,
+            text[:end],
+            line=token.line,
+            col=token.col,
+            start=token.start,
+            end=token.start + end - 1,
+            comments=token.comments,
+        )
+        offset = token.start + end
+        for rest_token in rest:
+            rest_token.start += offset
+            rest_token.end += offset
+            rest_token.line = token.line
+            rest_token.col += token.col + end - 1
+        tokens = [head]
+        for rest_token in rest:
+            if rest_token.token_type == stage_path and rest_token.text.startswith(
+                SQLMESH_MACRO_PREFIX
+            ):
+                tokens.extend(split_trailing(rest_token, [*preceding, *tokens]))
+            else:
+                tokens.append(rest_token)
+        return tokens
+
+    split: t.List[Token] = []
+    for token in raw_tokens:
+        if token.token_type == stage_path and token.text.startswith(SQLMESH_MACRO_PREFIX):
+            split.extend(split_trailing(token, split))
+        else:
+            split.append(token)
+
+    tokens: t.List[Token] = []
+    for token in split:
+        if (
+            token.token_type == stage_path
+            and tokens
+            and tokens[-1].token_type == TokenType.DOT
+            and token.text.startswith(SQLMESH_MACRO_PREFIX)
+            and "/" not in token.text
+        ):
+            position = token.start
+            for i, part in enumerate(token.text.split(".")):
+                if i:
+                    tokens.append(
+                        Token(
+                            TokenType.DOT,
+                            ".",
+                            line=token.line,
+                            col=token.col,
+                            start=position,
+                            end=position,
+                        )
+                    )
+                    position += 1
+                end = position + len(part) - 1
+                tokens.append(
+                    Token(
+                        TokenType.VAR,
+                        part,
+                        line=token.line,
+                        col=token.col,
+                        start=position,
+                        end=end,
+                        comments=token.comments if not i else None,
+                    )
+                )
+                position = end + 1
+        else:
+            tokens.append(token)
+    return tokens
+
+
 # Only needed for T-SQL: it spells a column's nullability right after its type, e.g.
 # ALTER TABLE t ALTER COLUMN c INT NOT NULL. Without this the trailing clause is left
 # over, so the whole statement falls back to a Command and any macros it contains (such as
@@ -1552,6 +1698,22 @@ def extend_sqlglot() -> None:
     _override(Parser, _parse_interval_span)
     _override(Parser, _warn_unsupported)
     _override(Snowflake.Parser, _parse_table_parts)
+
+    if not getattr(Snowflake.Parser._parse, "_sqlmesh_splits_stage_paths", False):
+        _base_snowflake_parse = Snowflake.Parser._parse
+
+        def _snowflake_parse(
+            self: Parser,
+            parse_method: t.Callable[[Parser], t.Optional[exp.Expr]],
+            raw_tokens: t.List[Token],
+            sql: t.Optional[str] = None,
+        ) -> t.List[t.Optional[exp.Expr]]:
+            return _base_snowflake_parse(
+                self, parse_method, _split_stage_paths(self, raw_tokens), sql
+            )
+
+        _snowflake_parse._sqlmesh_splits_stage_paths = True  # type: ignore[attr-defined]
+        Snowflake.Parser._parse = _snowflake_parse  # type: ignore[method-assign]
     _override(Snowflake.Parser, _parse_alter_session)
     _override(TSQL.Parser, _parse_alter_table_alter)
     _override(TSQL.Generator, altercolumn_sql)

@@ -15,6 +15,7 @@ from sqlmesh.core.dialect import (
     text_diff,
 )
 import sqlmesh.core.dialect as d
+from sqlmesh.core.macros import MacroEvaluator
 from sqlmesh.core.model import SqlModel, load_sql_based_model
 from sqlmesh.core.config.connection import DIALECT_TO_TYPE
 from sqlmesh.core.config.format import FormatConfig
@@ -1699,3 +1700,79 @@ def test_duckdb_tilde_is_a_full_match_unless_version_is_2_or_later():
         parse_one("SELECT a ~ b", read="duckdb, version=2.0").sql("duckdb")
         == "SELECT REGEXP_MATCHES(a, b)"
     )
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        ("SELECT * FROM db.@s.t", "SELECT * FROM db.my_schema.t"),
+        ("SELECT * FROM db.@s", "SELECT * FROM db.my_schema"),
+        ("SELECT * FROM db.@s.@t", "SELECT * FROM db.my_schema.my_table"),
+        ("SELECT * FROM @{s}.t", "SELECT * FROM my_schema.t"),
+        ("SELECT * FROM db.@{s}.t", "SELECT * FROM db.my_schema.t"),
+        (
+            "SELECT * FROM x.@s.t JOIN y.@s.u ON TRUE",
+            "SELECT * FROM x.my_schema.t JOIN y.my_schema.u ON TRUE",
+        ),
+    ],
+)
+def test_snowflake_macro_var_after_dot_is_not_a_stage_path(sql, expected):
+    evaluator = MacroEvaluator(dialect="snowflake")
+    evaluator.locals.update({"s": "my_schema", "t": "my_table"})
+    parsed = d.parse_one(sql, dialect="snowflake")
+    assert (
+        evaluator.transform(parsed).sql("snowflake", normalize_functions=None).replace('"', "")
+        == expected
+    )
+
+
+def test_snowflake_stage_path_is_unaffected_by_macro_var_after_dot_handling():
+    parsed = d.parse_one("SELECT * FROM @my_stage/path/file.csv", dialect="snowflake")
+    assert isinstance(parsed.args["from_"].this, d.StagedFilePath)
+    assert parsed.sql("snowflake") == "SELECT * FROM @my_stage/path/file.csv"
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        ("SELECT @a+1", "SELECT 5 + 1"),
+        ("SELECT @a-1", "SELECT 5 - 1"),
+        ("SELECT @a*2", "SELECT 5 * 2"),
+        ("SELECT @a/2", "SELECT 5 / 2"),
+        ("SELECT @a%3", "SELECT 5 % 3"),
+        ("SELECT @a=1", "SELECT 5 = 1"),
+        ("SELECT @a::INT", "SELECT CAST(5 AS INT)"),
+        ("SELECT @a+@b", "SELECT 5 + 2"),
+        ("SELECT f(@a/@b)", "SELECT F(5 / 2)"),
+        ("SELECT x[@a]", "SELECT x[5]"),
+        ("SELECT 1, @a/2 FROM t", "SELECT 1, 5 / 2 FROM t"),
+        ("SELECT * FROM t JOIN u ON u.x = @a/2", "SELECT * FROM t JOIN u ON u.x = 5 / 2"),
+        ("SELECT * FROM t WHERE x = @a/2", "SELECT * FROM t WHERE x = 5 / 2"),
+        ("SELECT x FROM db.@s.t WHERE y>@a+1", "SELECT x FROM db.sch.t WHERE y > 5 + 1"),
+    ],
+)
+def test_snowflake_macro_var_followed_by_operator_is_not_a_stage_path(sql, expected):
+    evaluator = MacroEvaluator(dialect="snowflake")
+    evaluator.locals.update({"a": 5, "b": 2, "s": "sch"})
+    parsed = d.parse_one(sql, dialect="snowflake")
+    assert evaluator.transform(parsed).sql("snowflake") == expected
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM @my_stage/path/file.csv",
+        "SELECT * FROM @a/2 (FILE_FORMAT => 'f')",
+        "SELECT * FROM @s.t",
+        "SELECT * FROM (@st/p)",
+        "SELECT * FROM t, @st/p",
+        "SELECT * FROM @~/path",
+        "SELECT * FROM @%tbl",
+        "COPY INTO t FROM @st/p",
+        "COPY INTO @st/p FROM t",
+        "LIST @st/p",
+        "PUT 'file:///x' @st/p",
+    ],
+)
+def test_snowflake_stage_paths_are_left_alone(sql):
+    assert d.parse_one(sql, dialect="snowflake").sql("snowflake") == sql
