@@ -184,6 +184,14 @@ def _replace_table(node: exp.Expr, table: str, base_alias: str) -> exp.Expr:
     return node
 
 
+def _protect_metric_names(expression: exp.Expr) -> exp.Expr:
+    # A metric reference's argument is a metric name, so `qualify` must not resolve it as a column
+    for agg in expression.find_all(d.MetricAgg):
+        if isinstance(agg.this, exp.Column):
+            agg.set("this", agg.this.this.copy())
+    return expression
+
+
 def rewrite(
     sql: str | exp.Expr,
     graph: ReferenceGraph,
@@ -197,6 +205,7 @@ def rewrite(
         dialect=dialect,
         quote_identifiers=False,
         rules=(
+            _protect_metric_names,
             qualify,
             rewriter.rewrite,
             optimize_joins,
